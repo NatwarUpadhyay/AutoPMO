@@ -1,7 +1,6 @@
-from fastapi.testclient import TestClient
-
 from api.main import create_app
 from api.store import MemoryStore
+from fastapi.testclient import TestClient
 
 
 def make_client():

@@ -10,10 +10,11 @@ and reports ``storage: "memory"`` on /health. It never fails to start.
 
 from __future__ import annotations
 
+import builtins
 import json
 import logging
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -24,15 +25,15 @@ class MemoryStore:
     kind = "memory"
 
     def __init__(self) -> None:
-        self._data: Dict[str, Dict[str, Any]] = {}
+        self._data: dict[str, dict[str, Any]] = {}
 
-    def put(self, project_id: str, project: Dict[str, Any]) -> None:
+    def put(self, project_id: str, project: dict[str, Any]) -> None:
         self._data[project_id] = project
 
-    def get(self, project_id: str) -> Optional[Dict[str, Any]]:
+    def get(self, project_id: str) -> dict[str, Any] | None:
         return self._data.get(project_id)
 
-    def list(self) -> List[Dict[str, Any]]:
+    def list(self) -> builtins.list[dict[str, Any]]:
         return list(self._data.values())
 
     def delete(self, project_id: str) -> bool:
@@ -45,14 +46,14 @@ class RedisStore:
     def __init__(self, client: Any) -> None:
         self._client = client
 
-    def put(self, project_id: str, project: Dict[str, Any]) -> None:
+    def put(self, project_id: str, project: dict[str, Any]) -> None:
         self._client.set(PREFIX + project_id, json.dumps(project))
 
-    def get(self, project_id: str) -> Optional[Dict[str, Any]]:
+    def get(self, project_id: str) -> dict[str, Any] | None:
         raw = self._client.get(PREFIX + project_id)
         return json.loads(raw) if raw else None
 
-    def list(self) -> List[Dict[str, Any]]:
+    def list(self) -> builtins.list[dict[str, Any]]:
         keys = list(self._client.scan_iter(match=PREFIX + "*", count=200))
         if not keys:
             return []
@@ -62,7 +63,7 @@ class RedisStore:
         return bool(self._client.delete(PREFIX + project_id))
 
 
-def create_store(url: Optional[str] = None) -> Any:
+def create_store(url: str | None = None) -> Any:
     """Return a RedisStore when REDIS_URL works, else a MemoryStore."""
     url = url or os.getenv("REDIS_URL")
     if not url:

@@ -8,9 +8,9 @@ LangChain agents).
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any
 
-RISK_WEIGHTS: Dict[str, float] = {
+RISK_WEIGHTS: dict[str, float] = {
     "complexity": 0.30,
     "team_experience": 0.25,
     "schedule": 0.20,
@@ -65,10 +65,10 @@ def build_wbs(
     target_env: str = "azure",
     timeline_weeks: int = 12,
     team_size: int = 4,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build a work breakdown structure scaled to timeline and team size."""
     total_hours = float(timeline_weeks) * HOURS_PER_WEEK
-    phases: List[Dict[str, Any]] = []
+    phases: list[dict[str, Any]] = []
     for phase_id, phase_name, phase_share, tasks in PHASES:
         phase_hours = round(total_hours * phase_share)
         phase_tasks = [
@@ -105,7 +105,7 @@ def assess_risk(
     timeline_weeks: int = 12,
     budget: float | None = None,
     regulated: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Score delivery risk from 0 (safe) to 1 (critical) with fixed weights."""
     complexity = complexity.lower() if complexity else "medium"
     complexity_score = COMPLEXITY_SCORE.get(complexity, 0.5)
@@ -136,7 +136,7 @@ def assess_risk(
     )
     band = risk_band(score)
 
-    mitigations: List[str] = []
+    mitigations: list[str] = []
     if factors["complexity"] >= 0.5:
         mitigations.append("Split the migration into smaller waves and prove one first.")
     if factors["team_experience"] >= 0.5:
@@ -160,7 +160,7 @@ def assess_risk(
     }
 
 
-def risk_register(project: Dict[str, Any]) -> List[Dict[str, Any]]:
+def risk_register(project: dict[str, Any]) -> list[dict[str, Any]]:
     """Turn a risk assessment into a small PMBOK-style risk register."""
     assessment = project.get("risk_assessment") or assess_risk(
         complexity=project.get("complexity", "medium"),

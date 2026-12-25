@@ -6,7 +6,7 @@ Tests:   pytest
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query
@@ -20,25 +20,25 @@ VERSION = "0.2.0"
 
 class ProjectCreate(BaseModel):
     name: str = Field(..., min_length=1, description="Project name")
-    target_env: Optional[str] = Field("azure", description="aws, azure, gcp, or openshift")
-    description: Optional[str] = Field(None, description="Brief project description")
+    target_env: str | None = Field("azure", description="aws, azure, gcp, or openshift")
+    description: str | None = Field(None, description="Brief project description")
     timeline_weeks: int = Field(12, ge=1, le=104)
     team_size: int = Field(4, ge=1, le=100)
     complexity: str = Field("medium", pattern="^(low|medium|high)$")
     team_experience_years: float = Field(3.0, ge=0, le=40)
-    budget: Optional[float] = Field(None, ge=0)
+    budget: float | None = Field(None, ge=0)
     regulated: bool = False
 
 
 class Project(ProjectCreate):
     id: str
-    wbs: Dict[str, Any] = Field(default_factory=dict)
-    risk_assessment: Dict[str, Any] = Field(default_factory=dict)
+    wbs: dict[str, Any] = Field(default_factory=dict)
+    risk_assessment: dict[str, Any] = Field(default_factory=dict)
 
 
 class AgentTask(BaseModel):
     agent: str = Field(..., description="planning or risk")
-    payload: Dict[str, Any] = Field(default_factory=dict)
+    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 def create_app(store: Any = None) -> FastAPI:
@@ -53,7 +53,7 @@ def create_app(store: Any = None) -> FastAPI:
         return app.state.store
 
     @app.get("/health")
-    def health() -> Dict[str, Any]:
+    def health() -> dict[str, Any]:
         return {
             "status": "ok",
             "service": "autopmo-api",
@@ -80,8 +80,8 @@ def create_app(store: Any = None) -> FastAPI:
         _store().put(project_id, project.model_dump())
         return project
 
-    @app.get("/api/v1/projects", response_model=List[Project])
-    def list_projects() -> List[Project]:
+    @app.get("/api/v1/projects", response_model=list[Project])
+    def list_projects() -> list[Project]:
         return [Project(**item) for item in _store().list()]
 
     @app.get("/api/v1/projects/{project_id}", response_model=Project)
@@ -97,14 +97,14 @@ def create_app(store: Any = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Project not found")
 
     @app.post("/api/v1/projects/{project_id}/plan")
-    def project_plan(project_id: str) -> Dict[str, Any]:
+    def project_plan(project_id: str) -> dict[str, Any]:
         item = _store().get(project_id)
         if not item:
             raise HTTPException(status_code=404, detail="Project not found")
         return {"project_id": project_id, "wbs": item["wbs"]}
 
     @app.post("/api/v1/projects/{project_id}/risk")
-    def project_risk(project_id: str) -> Dict[str, Any]:
+    def project_risk(project_id: str) -> dict[str, Any]:
         item = _store().get(project_id)
         if not item:
             raise HTTPException(status_code=404, detail="Project not found")
@@ -115,7 +115,7 @@ def create_app(store: Any = None) -> FastAPI:
         }
 
     @app.post("/api/v1/agents/execute")
-    def execute_agent(task: AgentTask) -> Dict[str, Any]:
+    def execute_agent(task: AgentTask) -> dict[str, Any]:
         name = task.agent.lower()
         if name == "planning":
             wbs = engine.build_wbs(
@@ -143,9 +143,9 @@ def create_app(store: Any = None) -> FastAPI:
         complexity: str = Query("medium"),
         team_experience_years: float = Query(3.0, ge=0, le=40),
         timeline_weeks: int = Query(12, ge=1, le=104),
-        budget: Optional[float] = Query(None, ge=0),
+        budget: float | None = Query(None, ge=0),
         regulated: bool = Query(False),
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         if model != "risk_predictor":
             raise HTTPException(status_code=400, detail=f"Unknown model: {model}")
         result = engine.assess_risk(

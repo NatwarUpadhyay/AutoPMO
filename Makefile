@@ -1,36 +1,32 @@
-# AutoPMO - Makefile (MVP)
-
-.PHONY: help install-min run-api test lint format deps
+.PHONY: help install run test lint cli-build cli-test bicep
 
 help:
 	@echo "Targets:"
-	@echo "  install-min  - Install minimal deps for MVP API"
-	@echo "  run-api      - Run FastAPI MVP server"
-	@echo "  test         - Placeholder for tests"
-	@echo "  lint         - Run flake8 if available"
-	@echo "  format       - Run black if available"
+	@echo "  install    - Install API dependencies"
+	@echo "  run        - Run the API on port 8000"
+	@echo "  test       - Run the test suite"
+	@echo "  lint       - Run ruff if available"
+	@echo "  cli-build  - Build the Go CLI (bin/pmo)"
+	@echo "  cli-test   - Run Go CLI tests"
+	@echo "  bicep      - Compile the Bicep template (needs bicep CLI)"
 
-install-min:
-	python3 -m pip install --upgrade pip
-	pip install fastapi uvicorn pydantic
+install:
+	python3 -m pip install -r requirements.txt
 
-run-api:
-	python -m api.main
+run:
+	python3 -m uvicorn api.main:app --host 0.0.0.0 --port 8000
 
-# Placeholder - no test suite yet in MVP
 test:
-	@echo "No tests in MVP. Add tests under tests/ in future commits."
+	python3 -m pytest -q
 
 lint:
-	@if command -v flake8 >/dev/null 2>&1; then \
-	  flake8 . ; \
-	else \
-	  echo "flake8 not installed" ; \
-	fi
+	@if command -v ruff >/dev/null 2>&1; then ruff check api agents tests; else echo "ruff not installed"; fi
 
-format:
-	@if command -v black >/dev/null 2>&1; then \
-	  black . ; \
-	else \
-	  echo "black not installed" ; \
-	fi
+cli-build:
+	cd cli/pmo && go build -o ../../bin/pmo .
+
+cli-test:
+	cd cli/pmo && go test ./...
+
+bicep:
+	bicep build infra/bicep/main.bicep --stdout > /dev/null

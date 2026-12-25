@@ -9,13 +9,13 @@ __pycache__/
 *.pyd
 *.egg-info/
 .eggs/
-.dist/
 build/
 dist/
 .venv/
 venv/
 .env
 .env.*
+!.env.example
 .pytest_cache/
 .mypy_cache/
 .coverage
@@ -33,14 +33,9 @@ coverage/
 .idea/
 *.swp
 
-# Containers
-.docker/
-Dockerfile*
-
-# Compose volumes (if generated)
-postgres_data/
-redis_data/
-minio_data/
+# Go
+bin/
+cli/pmo/pmo
 
 # Misc
 *.bak

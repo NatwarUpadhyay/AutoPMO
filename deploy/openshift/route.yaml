@@ -1,0 +1,15 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: autopmo-api
+  labels:
+    app: autopmo-api
+spec:
+  to:
+    kind: Service
+    name: autopmo-api
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: autopmo-api
+  labels:
+    app: autopmo-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: autopmo-api
+  template:
+    metadata:
+      labels:
+        app: autopmo-api
+    spec:
+      containers:
+        - name: api
+          image: ghcr.io/natwarupadhyay/autopmo
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: autopmo-config
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault

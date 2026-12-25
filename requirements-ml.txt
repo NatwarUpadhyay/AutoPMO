@@ -1,0 +1,7 @@
+# Optional: experimental LangChain agents in agents/ and an OpenAI-compatible LLM.
+# The API does not need these packages.
+-r requirements.txt
+langchain>=0.1.4
+langchain-community>=0.0.13
+langchain-openai>=0.0.5
+openai>=1.10

@@ -1,124 +1,165 @@
-from typing import Dict, Optional, List
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+"""AutoPMO API - runnable MVP.
+
+Run it:  python -m uvicorn api.main:app --port 8000
+Tests:   pytest
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
 from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from . import engine
+from .store import create_store
+
+VERSION = "0.2.0"
 
 
 class ProjectCreate(BaseModel):
-    name: str = Field(..., description="Project name")
-    target_env: Optional[str] = Field(None, description="Target environment e.g., aws, azure, gcp, openshift")
+    name: str = Field(..., min_length=1, description="Project name")
+    target_env: Optional[str] = Field("azure", description="aws, azure, gcp, or openshift")
     description: Optional[str] = Field(None, description="Brief project description")
+    timeline_weeks: int = Field(12, ge=1, le=104)
+    team_size: int = Field(4, ge=1, le=100)
+    complexity: str = Field("medium", pattern="^(low|medium|high)$")
+    team_experience_years: float = Field(3.0, ge=0, le=40)
+    budget: Optional[float] = Field(None, ge=0)
+    regulated: bool = False
 
 
 class Project(ProjectCreate):
     id: str
-    wbs: Optional[dict] = None
-    risk_assessment: Optional[dict] = None
-    tasks: List[dict] = []
-    charter_url: Optional[str] = None
-    raci_matrix: Optional[dict] = None
+    wbs: Dict[str, Any] = Field(default_factory=dict)
+    risk_assessment: Dict[str, Any] = Field(default_factory=dict)
 
 
 class AgentTask(BaseModel):
-    agent: str = Field(..., description="Name of the agent to execute e.g., planning, risk, infrastructure, communications")
-    payload: dict = Field(default_factory=dict, description="Task input for the agent")
+    agent: str = Field(..., description="planning or risk")
+    payload: Dict[str, Any] = Field(default_factory=dict)
 
 
-class ModelPredictRequest(BaseModel):
-    model: str = Field(..., description="Model identifier e.g., risk_predictor, velocity_forecaster")
-    features: dict = Field(default_factory=dict, description="Feature map for prediction")
+def create_app(store: Any = None) -> FastAPI:
+    app = FastAPI(
+        title="AutoPMO API",
+        version=VERSION,
+        description="Deterministic project planning and delivery-risk API for cloud migrations.",
+    )
+    app.state.store = store if store is not None else create_store()
 
+    def _store():
+        return app.state.store
 
-app = FastAPI(
-    title="AutoPMO API",
-    version="0.1.0",
-    description="Minimal MVP API skeleton for AutoPMO",
-)
-
-
-# --- In-memory stores (MVP-only) ---
-PROJECTS: Dict[str, Project] = {}
-
-
-@app.get("/health")
-def health() -> dict:
-    return {"status": "ok", "service": "autopmo-api"}
-
-
-@app.post("/api/v1/projects", response_model=Project, status_code=201)
-def create_project(payload: ProjectCreate):
-    project_id = str(uuid4())
-    project = Project(id=project_id, **payload.dict())
-
-    # MVP logic placeholders
-    # In a real implementation these would be delegated to agents and models
-    project.wbs = {"phase": "Assessment", "tasks": []}
-    project.risk_assessment = {"probability": 0.2, "impact": 2, "category": "schedule"}
-    project.tasks = []
-
-    PROJECTS[project_id] = project
-    return project
-
-
-@app.get("/api/v1/projects/{project_id}", response_model=Project)
-def get_project(project_id: str):
-    project = PROJECTS.get(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    return project
-
-
-@app.post("/api/v1/agents/execute")
-def execute_agent(task: AgentTask) -> dict:
-    # Stubbed agent execution for MVP
-    if task.agent.lower() == "planning":
+    @app.get("/health")
+    def health() -> Dict[str, Any]:
         return {
-            "agent": "planning",
-            "result": {
-                "wbs": {
-                    "phase": "Planning",
-                    "tasks": [
-                        {"id": "WBS-1.1", "name": "Infrastructure Discovery", "effort_hours": 40},
-                        {"id": "WBS-1.2", "name": "Security Audit", "effort_hours": 32},
-                    ],
-                }
-            },
+            "status": "ok",
+            "service": "autopmo-api",
+            "version": VERSION,
+            "storage": _store().kind,
         }
-    elif task.agent.lower() == "risk":
+
+    @app.post("/api/v1/projects", response_model=Project, status_code=201)
+    def create_project(payload: ProjectCreate) -> Project:
+        project_id = str(uuid4())
+        data = payload.model_dump()
+        project = Project(
+            id=project_id,
+            **data,
+            wbs=engine.build_wbs(
+                payload.name, payload.target_env or "azure",
+                payload.timeline_weeks, payload.team_size,
+            ),
+            risk_assessment=engine.assess_risk(
+                payload.complexity, payload.team_experience_years,
+                payload.timeline_weeks, payload.budget, payload.regulated,
+            ),
+        )
+        _store().put(project_id, project.model_dump())
+        return project
+
+    @app.get("/api/v1/projects", response_model=List[Project])
+    def list_projects() -> List[Project]:
+        return [Project(**item) for item in _store().list()]
+
+    @app.get("/api/v1/projects/{project_id}", response_model=Project)
+    def get_project(project_id: str) -> Project:
+        item = _store().get(project_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="Project not found")
+        return Project(**item)
+
+    @app.delete("/api/v1/projects/{project_id}", status_code=204)
+    def delete_project(project_id: str) -> None:
+        if not _store().delete(project_id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+    @app.post("/api/v1/projects/{project_id}/plan")
+    def project_plan(project_id: str) -> Dict[str, Any]:
+        item = _store().get(project_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"project_id": project_id, "wbs": item["wbs"]}
+
+    @app.post("/api/v1/projects/{project_id}/risk")
+    def project_risk(project_id: str) -> Dict[str, Any]:
+        item = _store().get(project_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="Project not found")
         return {
-            "agent": "risk",
-            "result": {
-                "risk": {
-                    "probability": 0.35,
-                    "impact": 3,
-                    "category": "technical",
-                    "mitigations": [
-                        "Pair senior with junior engineers",
-                        "Spike on unfamiliar components",
-                    ],
-                }
-            },
+            "project_id": project_id,
+            "risk_assessment": item["risk_assessment"],
+            "risk_register": engine.risk_register(item),
         }
-    else:
-        return {"agent": task.agent, "result": {"message": "Agent stub executed", "payload": task.payload}}
+
+    @app.post("/api/v1/agents/execute")
+    def execute_agent(task: AgentTask) -> Dict[str, Any]:
+        name = task.agent.lower()
+        if name == "planning":
+            wbs = engine.build_wbs(
+                str(task.payload.get("name", "Untitled migration")),
+                str(task.payload.get("target_env", "azure")),
+                int(task.payload.get("timeline_weeks", 12)),
+                int(task.payload.get("team_size", 4)),
+            )
+            return {"agent": "planning", "result": {"wbs": wbs}}
+        if name == "risk":
+            return {"agent": "risk", "result": {
+                "risk": engine.assess_risk(
+                    str(task.payload.get("complexity", "medium")),
+                    float(task.payload.get("team_experience_years", 3.0)),
+                    int(task.payload.get("timeline_weeks", 12)),
+                    task.payload.get("budget"),
+                    bool(task.payload.get("regulated", False)),
+                )
+            }}
+        raise HTTPException(status_code=400, detail=f"Unknown agent: {task.agent}")
+
+    @app.get("/api/v1/models/predict")
+    def model_predict(
+        model: str = Query(..., description="risk_predictor is the supported model"),
+        complexity: str = Query("medium"),
+        team_experience_years: float = Query(3.0, ge=0, le=40),
+        timeline_weeks: int = Query(12, ge=1, le=104),
+        budget: Optional[float] = Query(None, ge=0),
+        regulated: bool = Query(False),
+    ) -> Dict[str, Any]:
+        if model != "risk_predictor":
+            raise HTTPException(status_code=400, detail=f"Unknown model: {model}")
+        result = engine.assess_risk(
+            complexity, team_experience_years, timeline_weeks, budget, regulated
+        )
+        return {"model": model, "prediction": result}
+
+    return app
 
 
-@app.get("/api/v1/models/predict")
-def model_predict(model: str, **features) -> dict:
-    # MVP stub: return a deterministic placeholder
-    if model == "risk_predictor":
-        score = 0.42
-        return {"model": model, "prediction": {"risk_score": score, "label": "medium"}, "features": features}
-    return {"model": model, "prediction": {"message": "model stub"}, "features": features}
+app = create_app()
 
 
-# Optional: local dev entrypoint
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(
-        "api.main:app",
-        host="0.0.0.0",
-        port=8000,
-        reload=True,
-    )
+    uvicorn.run("api.main:app", host="0.0.0.0", port=8000)

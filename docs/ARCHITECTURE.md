@@ -3,6 +3,51 @@
 
 ---
 
+## 0. High-level design (runnable MVP)
+
+This is the architecture of the code that runs in `api/` today. The design in
+sections 1-10 below describes the wider target platform (OpenShift AI,
+PostgreSQL, Keycloak, ML models); only the local FastAPI MVP is runnable in
+this repo. The LangChain agents in `agents/` are experimental and are not on
+the API path.
+
+```mermaid
+flowchart TB
+  subgraph Clients[Clients]
+    GoCLI[Go CLI: cli/pmo]
+    HTTP[API clients and /docs]
+  end
+  subgraph API[FastAPI api/main.py]
+    CRUD[Project create, list, summary, get, patch, delete]
+    Plan[Plan and risk routes plus Markdown and CSV exports]
+    Agents[Deterministic agent execute route]
+    Predict[Risk predictor model route]
+  end
+  subgraph Core[Pure logic]
+    Engine[engine.py: WBS, owners, dates, critical path, risk score, register]
+    Report[report.py: Markdown and CSV]
+  end
+  subgraph Store[Storage api/store.py]
+    Redis[(Redis when REDIS_URL answers)]
+    Memory[(In-memory fallback)]
+  end
+  subgraph Experimental[Experimental: not on the API path]
+    LC[agents/: LangChain prompts]
+  end
+  GoCLI --> HTTP --> API
+  CRUD --> Engine
+  Plan --> Engine
+  Plan --> Report
+  Agents --> Engine
+  Predict --> Engine
+  CRUD --> Redis
+  CRUD --> Memory
+  LC -. design reference .-> Engine
+  Bicep[Bicep and Kubernetes manifests] -. deployment reference only .-> API
+```
+
+---
+
 ## 📋 Table of Contents
 
 1. [Overview](#overview)

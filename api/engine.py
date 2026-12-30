@@ -8,6 +8,7 @@ LangChain agents).
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any
 
 RISK_WEIGHTS: dict[str, float] = {
@@ -45,6 +46,32 @@ PHASES = [
 
 HOURS_PER_WEEK = 40.0
 
+# Deterministic role for each task id.
+TASK_OWNERS: dict[str, str] = {
+    "1.1": "platform_engineer",
+    "1.2": "application_architect",
+    "1.3": "security_lead",
+    "2.1": "solutions_architect",
+    "2.2": "delivery_lead",
+    "3.1": "platform_engineer",
+    "3.2": "migration_engineer",
+    "3.3": "data_engineer",
+    "4.1": "qa_lead",
+    "4.2": "performance_engineer",
+    "4.3": "delivery_lead",
+}
+ROLE_ORDER = [
+    "delivery_lead",
+    "platform_engineer",
+    "application_architect",
+    "security_lead",
+    "solutions_architect",
+    "migration_engineer",
+    "data_engineer",
+    "qa_lead",
+    "performance_engineer",
+]
+
 
 def _clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
     return max(low, min(high, value))
@@ -60,15 +87,54 @@ def risk_band(score: float) -> str:
     return "low"
 
 
+def assign_owner(task_id: str, team_size: int) -> str:
+    """Map a task to a deterministic team member slot and role label."""
+    role = TASK_OWNERS.get(task_id, "delivery_lead")
+    slot = ROLE_ORDER.index(role) % max(1, int(team_size))
+    return f"team_member_{slot + 1} ({role})"
+
+
+def critical_path(wbs: dict[str, Any]) -> dict[str, Any]:
+    """Longest chain through sequential phases: the largest task in each phase."""
+    tasks: list[dict[str, Any]] = []
+    for phase in wbs.get("phases", []):
+        phase_tasks = phase.get("tasks") or []
+        if not phase_tasks:
+            continue
+        heaviest = max(phase_tasks, key=lambda row: (row.get("effort_hours", 0), row.get("id", "")))
+        tasks.append(
+            {
+                "id": heaviest["id"],
+                "name": heaviest["name"],
+                "phase": phase["name"],
+                "effort_hours": heaviest["effort_hours"],
+                "owner": heaviest.get("owner", "unassigned"),
+            }
+        )
+    return {
+        "tasks": tasks,
+        "total_effort_hours": sum(row["effort_hours"] for row in tasks),
+        "duration_weeks": wbs.get("timeline_weeks"),
+    }
+
+
 def build_wbs(
     name: str,
     target_env: str = "azure",
     timeline_weeks: int = 12,
     team_size: int = 4,
+    start_date: str | None = None,
 ) -> dict[str, Any]:
     """Build a work breakdown structure scaled to timeline and team size."""
+    start: date | None = None
+    if start_date:
+        try:
+            start = date.fromisoformat(start_date)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("start_date must be an ISO date like 2026-01-05") from exc
     total_hours = float(timeline_weeks) * HOURS_PER_WEEK
     phases: list[dict[str, Any]] = []
+    cursor = start
     for phase_id, phase_name, phase_share, tasks in PHASES:
         phase_hours = round(total_hours * phase_share)
         phase_tasks = [
@@ -76,20 +142,24 @@ def build_wbs(
                 "id": task_id,
                 "name": task_name,
                 "effort_hours": round(phase_hours * task_share),
-                "owner": "unassigned",
+                "owner": assign_owner(task_id, team_size),
             }
             for task_id, task_name, task_share in tasks
         ]
-        phases.append(
-            {
-                "id": phase_id,
-                "name": phase_name,
-                "duration_weeks": max(1, round(timeline_weeks * phase_share)),
-                "effort_hours": phase_hours,
-                "tasks": phase_tasks,
-            }
-        )
-    return {
+        duration_weeks = max(1, round(timeline_weeks * phase_share))
+        phase: dict[str, Any] = {
+            "id": phase_id,
+            "name": phase_name,
+            "duration_weeks": duration_weeks,
+            "effort_hours": phase_hours,
+            "tasks": phase_tasks,
+        }
+        if cursor is not None:
+            phase["start_date"] = cursor.isoformat()
+            phase["end_date"] = (cursor + timedelta(days=duration_weeks * 7 - 1)).isoformat()
+            cursor = cursor + timedelta(weeks=duration_weeks)
+        phases.append(phase)
+    wbs: dict[str, Any] = {
         "project": name,
         "target_env": target_env,
         "timeline_weeks": timeline_weeks,
@@ -97,6 +167,10 @@ def build_wbs(
         "total_effort_hours": round(total_hours),
         "phases": phases,
     }
+    if start is not None:
+        wbs["start_date"] = start.isoformat()
+    wbs["critical_path"] = critical_path(wbs)
+    return wbs
 
 
 def assess_risk(

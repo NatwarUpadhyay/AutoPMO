@@ -25,7 +25,7 @@ Then open <http://127.0.0.1:8000/docs> for the interactive API docs.
 
 | Area | State |
 | --- | --- |
-| Project CRUD API (FastAPI) | Works: create, list, get, delete |
+| Project API (FastAPI) | Works: create, list, summary, get, patch, delete, plan and risk exports |
 | WBS generator | Works: 4 phases, 11 tasks, effort scaled by timeline with team size recorded in the plan |
 | Risk score | Works: weighted score from complexity, experience, schedule, budget, compliance |
 | Risk register | Works: 5 risks with probability, impact, score, severity, mitigation |
@@ -33,7 +33,7 @@ Then open <http://127.0.0.1:8000/docs> for the interactive API docs.
 | Go CLI (`pmo`) | Works: `create`, `list`, `plan`, `risk`, `predict`, `report`, `health` |
 | Containers | `Dockerfile` and `docker-compose.yml` (API + Redis) |
 | Deployment | OpenShift manifests (`deploy/openshift/`) and Bicep for Azure Container Apps (`infra/bicep/`) |
-| Tests | `pytest` for the API and engine; `go test` for the CLI |
+| Tests | `pytest` (25 API and engine tests); `go test` for the CLI |
 | LangChain agents | Experimental prompts in `agents/` (need `requirements-ml.txt`), not wired to the API |
 
 Not built yet: a web UI, Postgres persistence, authentication, real ML models.
@@ -56,10 +56,14 @@ Endpoints:
 | GET | `/health` | Status, version, storage backend |
 | POST | `/api/v1/projects` | Create a project with plan and risk |
 | GET | `/api/v1/projects` | List projects |
+| GET | `/api/v1/projects/summary` | Count projects by risk band and environment, total effort, average risk |
 | GET | `/api/v1/projects/{id}` | Get one project |
+| PATCH | `/api/v1/projects/{id}` | Update fields and recompute plan and risk |
 | DELETE | `/api/v1/projects/{id}` | Delete a project |
 | POST | `/api/v1/projects/{id}/plan` | Recompute the WBS |
 | POST | `/api/v1/projects/{id}/risk` | Get risk assessment and register |
+| GET | `/api/v1/projects/{id}/plan/export?format=markdown|csv` | Export the plan as Markdown or CSV |
+| GET | `/api/v1/projects/{id}/risk/export` | Export the risk register as Markdown |
 | POST | `/api/v1/agents/execute` | Run the `planning` or `risk` agent rule set |
 | GET | `/api/v1/models/predict?model=risk_predictor` | Score risk without a project |
 

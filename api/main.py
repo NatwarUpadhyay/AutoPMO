@@ -6,20 +6,32 @@ Tests:   pytest
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query
-from pydantic import BaseModel, Field
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, Field, field_validator
 
-from . import engine
+from . import engine, report
 from .store import create_store
 
 VERSION = "0.2.0"
 
 
+def _check_start_date(value: str | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("start_date must be an ISO date like 2026-01-05") from exc
+    return value
+
+
 class ProjectCreate(BaseModel):
-    name: str = Field(..., min_length=1, description="Project name")
+    name: str = Field(..., min_length=1, max_length=200, description="Project name")
     target_env: str | None = Field("azure", description="aws, azure, gcp, or openshift")
     description: str | None = Field(None, description="Brief project description")
     timeline_weeks: int = Field(12, ge=1, le=104)
@@ -28,6 +40,30 @@ class ProjectCreate(BaseModel):
     team_experience_years: float = Field(3.0, ge=0, le=40)
     budget: float | None = Field(None, ge=0)
     regulated: bool = False
+    start_date: str | None = Field(None, description="Optional ISO start date, e.g. 2026-01-05")
+
+    @field_validator("start_date")
+    @classmethod
+    def _validate_start_date(cls, value: str | None) -> str | None:
+        return _check_start_date(value)
+
+
+class ProjectUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    target_env: str | None = None
+    description: str | None = None
+    timeline_weeks: int | None = Field(None, ge=1, le=104)
+    team_size: int | None = Field(None, ge=1, le=100)
+    complexity: str | None = Field(None, pattern="^(low|medium|high)$")
+    team_experience_years: float | None = Field(None, ge=0, le=40)
+    budget: float | None = Field(None, ge=0)
+    regulated: bool | None = None
+    start_date: str | None = None
+
+    @field_validator("start_date")
+    @classmethod
+    def _validate_start_date(cls, value: str | None) -> str | None:
+        return _check_start_date(value)
 
 
 class Project(ProjectCreate):
@@ -39,6 +75,24 @@ class Project(ProjectCreate):
 class AgentTask(BaseModel):
     agent: str = Field(..., description="planning or risk")
     payload: dict[str, Any] = Field(default_factory=dict)
+
+
+def _build_plan_and_risk(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    wbs = engine.build_wbs(
+        data["name"],
+        data.get("target_env") or "azure",
+        data["timeline_weeks"],
+        data["team_size"],
+        data.get("start_date"),
+    )
+    risk = engine.assess_risk(
+        data.get("complexity") or "medium",
+        data["team_experience_years"],
+        data["timeline_weeks"],
+        data.get("budget"),
+        bool(data.get("regulated", False)),
+    )
+    return wbs, risk
 
 
 def create_app(store: Any = None) -> FastAPI:
@@ -65,18 +119,8 @@ def create_app(store: Any = None) -> FastAPI:
     def create_project(payload: ProjectCreate) -> Project:
         project_id = str(uuid4())
         data = payload.model_dump()
-        project = Project(
-            id=project_id,
-            **data,
-            wbs=engine.build_wbs(
-                payload.name, payload.target_env or "azure",
-                payload.timeline_weeks, payload.team_size,
-            ),
-            risk_assessment=engine.assess_risk(
-                payload.complexity, payload.team_experience_years,
-                payload.timeline_weeks, payload.budget, payload.regulated,
-            ),
-        )
+        wbs, risk = _build_plan_and_risk(data)
+        project = Project(id=project_id, **data, wbs=wbs, risk_assessment=risk)
         _store().put(project_id, project.model_dump())
         return project
 
@@ -84,12 +128,51 @@ def create_app(store: Any = None) -> FastAPI:
     def list_projects() -> list[Project]:
         return [Project(**item) for item in _store().list()]
 
+    @app.get("/api/v1/projects/summary")
+    def projects_summary() -> dict[str, Any]:
+        items = _store().list()
+        bands = {"low": 0, "medium": 0, "high": 0, "critical": 0}
+        envs: dict[str, int] = {}
+        total_effort = 0
+        risk_scores: list[float] = []
+        for item in items:
+            assessment = item.get("risk_assessment") or {}
+            band = assessment.get("band", "low")
+            bands[band] = bands.get(band, 0) + 1
+            env = item.get("target_env") or "azure"
+            envs[env] = envs.get(env, 0) + 1
+            total_effort += int((item.get("wbs") or {}).get("total_effort_hours", 0))
+            if "score" in assessment:
+                risk_scores.append(float(assessment["score"]))
+        return {
+            "projects": len(items),
+            "by_band": bands,
+            "by_env": envs,
+            "total_effort_hours": total_effort,
+            "average_risk_score": round(sum(risk_scores) / len(risk_scores), 3)
+            if risk_scores else 0.0,
+        }
+
     @app.get("/api/v1/projects/{project_id}", response_model=Project)
     def get_project(project_id: str) -> Project:
         item = _store().get(project_id)
         if not item:
             raise HTTPException(status_code=404, detail="Project not found")
         return Project(**item)
+
+    @app.patch("/api/v1/projects/{project_id}", response_model=Project)
+    def update_project(project_id: str, payload: ProjectUpdate) -> Project:
+        item = _store().get(project_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="Project not found")
+        changes = payload.model_dump(exclude_unset=True)
+        merged = {**item, **changes}
+        wbs, risk = _build_plan_and_risk(merged)
+        merged["wbs"] = wbs
+        merged["risk_assessment"] = risk
+        project = Project(**merged)
+        _store().put(project_id, project.model_dump())
+        return project
 
     @app.delete("/api/v1/projects/{project_id}", status_code=204)
     def delete_project(project_id: str) -> None:
@@ -106,6 +189,7 @@ def create_app(store: Any = None) -> FastAPI:
             item.get("target_env") or "azure",
             item["timeline_weeks"],
             item["team_size"],
+            item.get("start_date"),
         )
         item["wbs"] = wbs
         _store().put(project_id, item)
@@ -122,6 +206,37 @@ def create_app(store: Any = None) -> FastAPI:
             "risk_register": engine.risk_register(item),
         }
 
+    @app.get("/api/v1/projects/{project_id}/plan/export", response_class=PlainTextResponse)
+    def export_plan(
+        project_id: str,
+        format: str = Query("markdown", pattern="^(markdown|md|csv)$"),
+    ) -> PlainTextResponse:
+        item = _store().get(project_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="Project not found")
+        if not item.get("wbs"):
+            item["wbs"] = engine.build_wbs(
+                item["name"],
+                item.get("target_env") or "azure",
+                item["timeline_weeks"],
+                item["team_size"],
+                item.get("start_date"),
+            )
+            _store().put(project_id, item)
+        if format == "csv":
+            return PlainTextResponse(report.wbs_csv(item), media_type="text/csv")
+        return PlainTextResponse(report.wbs_markdown(item), media_type="text/markdown")
+
+    @app.get("/api/v1/projects/{project_id}/risk/export", response_class=PlainTextResponse)
+    def export_risk(project_id: str) -> PlainTextResponse:
+        item = _store().get(project_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="Project not found")
+        register = engine.risk_register(item)
+        return PlainTextResponse(
+            report.risk_markdown(item, register), media_type="text/markdown"
+        )
+
     @app.post("/api/v1/agents/execute")
     def execute_agent(task: AgentTask) -> dict[str, Any]:
         name = task.agent.lower()
@@ -131,6 +246,7 @@ def create_app(store: Any = None) -> FastAPI:
                 str(task.payload.get("target_env", "azure")),
                 int(task.payload.get("timeline_weeks", 12)),
                 int(task.payload.get("team_size", 4)),
+                task.payload.get("start_date"),
             )
             return {"agent": "planning", "result": {"wbs": wbs}}
         if name == "risk":

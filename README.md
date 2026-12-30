@@ -26,7 +26,7 @@ Then open <http://127.0.0.1:8000/docs> for the interactive API docs.
 | Area | State |
 | --- | --- |
 | Project CRUD API (FastAPI) | Works: create, list, get, delete |
-| WBS generator | Works: 4 phases, 11 tasks, effort scaled by timeline and team size |
+| WBS generator | Works: 4 phases, 11 tasks, effort scaled by timeline with team size recorded in the plan |
 | Risk score | Works: weighted score from complexity, experience, schedule, budget, compliance |
 | Risk register | Works: 5 risks with probability, impact, score, severity, mitigation |
 | Storage | In-memory by default; Redis when `REDIS_URL` is set; falls back to memory if Redis is down |

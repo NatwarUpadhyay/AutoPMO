@@ -66,6 +66,28 @@ def test_project_plan_and_risk_endpoints():
     assert scores == sorted(scores, reverse=True)
 
 
+def test_plan_endpoint_recomputes_from_current_project_fields():
+    from fastapi.testclient import TestClient
+
+    from api.main import create_app
+    from api.store import MemoryStore
+
+    store = MemoryStore()
+    client = TestClient(create_app(store))
+    pid = client.post(
+        "/api/v1/projects",
+        json={"name": "ERP move", "timeline_weeks": 6, "team_size": 4},
+    ).json()["id"]
+    stored = store.get(pid)
+    stored["timeline_weeks"] = 24
+    store.put(pid, stored)
+
+    plan = client.post(f"/api/v1/projects/{pid}/plan").json()
+    assert plan["wbs"]["timeline_weeks"] == 24
+    assert plan["wbs"]["total_effort_hours"] == 960
+    assert store.get(pid)["wbs"]["total_effort_hours"] == 960
+
+
 def test_missing_project_returns_404():
     client = make_client()
     assert client.post("/api/v1/projects/nope/plan").status_code == 404

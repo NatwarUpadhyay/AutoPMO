@@ -101,7 +101,15 @@ def create_app(store: Any = None) -> FastAPI:
         item = _store().get(project_id)
         if not item:
             raise HTTPException(status_code=404, detail="Project not found")
-        return {"project_id": project_id, "wbs": item["wbs"]}
+        wbs = engine.build_wbs(
+            item["name"],
+            item.get("target_env") or "azure",
+            item["timeline_weeks"],
+            item["team_size"],
+        )
+        item["wbs"] = wbs
+        _store().put(project_id, item)
+        return {"project_id": project_id, "wbs": wbs}
 
     @app.post("/api/v1/projects/{project_id}/risk")
     def project_risk(project_id: str) -> dict[str, Any]:
